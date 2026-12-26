@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>家里的糕点本</title>
+<meta name="claude:search" content="糕点制作记录本。拍照记录做过的糕点，按名称搜索，查看和编辑配方与做法。卡片式相册布局，适合手机使用。">
+<style>
+:root{--bg:#fbf6ef;--card:#fff;--ink:#3b2c22;--soft:#8a776a;--line:#eadfd2;--accent:#b4552d}
+@media(prefers-color-scheme:dark){:root{--bg:#1d1714;--card:#2a221d;--ink:#f1e7dd;--soft:#ad9b8d;--line:#44372e;--accent:#e08a60}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:16px}
+h1,h2{margin:8px 0 12px}h3{margin:20px 0 4px;color:var(--accent)}
+input,textarea,button{font:inherit;color:inherit}
+input,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+button{padding:9px 18px;border-radius:999px;border:1px solid var(--line);background:var(--card);cursor:pointer}
+button.p{background:var(--accent);border-color:var(--accent);color:#fff}button:disabled{opacity:.5}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-top:14px}
+#grid button{padding:0;border-radius:14px;overflow:hidden;text-align:left}
+#grid span{display:block;padding:8px 12px}
+.ph{width:100%;aspect-ratio:1;object-fit:cover;display:grid;place-items:center;background:var(--line);font-size:48px}
+img.big{width:100%;max-height:420px;object-fit:cover;border-radius:14px}
+.item{border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:10px}.item img{display:block;max-width:100%;max-height:240px;border-radius:10px;margin:8px 0}.item .row{margin:8px 0 0;align-items:center}.item input[type=file]{flex:1;min-width:0}
+.text{white-space:pre-wrap;overflow-wrap:anywhere}
+label{display:block;margin-top:14px}#msg{color:var(--soft)}
+</style></head><body><main>
+<p id="msg">正在打开糕点本…</p>
+<section id="list" hidden>
+ <h1>家里的糕点本</h1>
+ <input id="q" type="search" placeholder="搜索糕点名称" aria-label="搜索糕点名称">
+ <div class="row"><button class="p" id="add">＋ 记录一个糕点</button></div>
+ <div id="grid"></div><p id="empty"></p>
+ <p style="color:var(--soft);font-size:14px;margin-top:32px">记录只保存在这台手机的这个浏览器里，请定期备份。</p>
+ <div class="row"><button type="button" id="exp">备份</button><button type="button" id="imp">恢复备份</button><input type="file" id="impFile" accept=".json" hidden></div>
+</section>
+<section id="detail" hidden>
+ <div class="row"><button data-back>← 返回</button><button class="p" id="edit">编辑</button></div>
+ <h2 id="dName"></h2><img class="big" id="dImg" alt="">
+ <h3>配方</h3><div id="dIng"></div>
+ <h3>做法</h3><div id="dSteps"></div>
+ <div class="row" style="margin-top:32px"><button id="del">删除这条记录</button></div>
+</section>
+<form id="form" hidden>
+ <h2 id="fTitle"></h2>
+ <label>名称<input id="name" required maxlength="60"></label>
+ <label>照片<input id="photo" type="file" accept="image/*"></label>
+ <h3>配方</h3><div id="fIng"></div><div class="row"><button type="button" id="addIng">＋ 添加配方</button></div>
+ <h3>做法</h3><div id="fSteps"></div><div class="row"><button type="button" id="addStep">＋ 添加步骤</button></div>
+ <div class="row"><button class="p" id="save">保存</button><button type="button" id="cancel">取消</button></div>
+</form>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+let idb,items=[],current=null;
+const say=t=>{$('msg').textContent=t;$('msg').hidden=!t};
+function show(v){for(const s of['list','detail','form'])$(s).hidden=s!==v;scrollTo(0,0)}
+function picture(id,cls){
+  const e=document.createElement(id?'img':'div');e.className=cls;
+  if(id){e.src=id;e.alt='';e.loading='lazy'}else e.textContent='🍰';
+  return e}
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
+function pic(p){const e=el('img');e.src=p;e.alt='配方照片';return e}
+let parts=[],steps=[];
+// 兼容以前整段文字的记录
+function partsOf(i){
+  if(i?.parts)return i.parts.map(p=>({...p}));
+  const ph=i?.ingPhotos||[],n=Math.max(ph.length,i?.ing?1:0);
+  return Array.from({length:n},(_,k)=>({text:k?'':i.ing||'',photo:ph[k]||''}))}
+function stepsOf(i){return Array.isArray(i?.steps)?[...i.steps]:(i?.steps||'').split('\n').map(t=>t.replace(/^\s*\d+[.、．)]\s+/,'').trim()).filter(Boolean)}
+function row(title,value,hint,onInput,onRemove){
+  const d=el('div','item'),t=el('textarea'),bar=el('div','row'),b=el('button','','删除');
+  t.rows=2;t.value=value;t.placeholder=hint;t.setAttribute('aria-label',title);t.oninput=()=>onInput(t.value);
+  b.type='button';b.onclick=onRemove;bar.append(b);d.append(el('b','',title),t,bar);return d}
+function drawParts(){$('fIng').replaceChildren(...parts.map((p,n)=>{
+  const name='配方 '+(n+1),d=row(name,p.text,'例如：低筋面粉 100 克',v=>p.text=v,()=>{parts.splice(n,1);drawParts()});
+  const f=el('input');f.type='file';f.accept='image/*';f.setAttribute('aria-label',name+' 的照片（选填）');
+  f.onchange=()=>{p.file=f.files[0];drawParts()};
+  const bar=d.querySelector('.row');bar.prepend(f);
+  if(p.file||p.photo){
+    const img=p.file?el('img'):pic(p.photo);if(p.file)img.src=URL.createObjectURL(p.file);
+    const x=el('button','','移除照片');x.type='button';x.onclick=()=>{delete p.file;p.photo='';drawParts()};
+    d.insertBefore(img,bar);bar.append(x)}
+  return d}))}
+function drawSteps(){$('fSteps').replaceChildren(...steps.map((v,n)=>
+  row('步骤 '+(n+1),v,'这一步怎么做',x=>steps[n]=x,()=>{steps.splice(n,1);drawSteps()})))}
+function drawList(){
+  const q=$('q').value.trim().toLowerCase();
+  const found=items.filter(i=>i.name.toLowerCase().includes(q));
+  $('grid').replaceChildren(...found.map(i=>{
+    const b=document.createElement('button'),n=document.createElement('span');
+    n.textContent=i.name;b.append(picture(i.photo,'ph'),n);b.onclick=()=>open(i.id);return b}));
+  $('empty').textContent=found.length?'':items.length?'没有找到这个名称的糕点。':'还没有记录，点上面的按钮添加第一个吧。'}
+function open(id){
+  current=items.find(i=>i.id===id);if(!current)return show('list');
+  $('dName').textContent=current.name;
+  $('dImg').hidden=!current.photo;if(current.photo)$('dImg').src=current.photo;
+  const ps=partsOf(current),ss=stepsOf(current);
+  $('dIng').replaceChildren(...(ps.length?ps.map((p,n)=>{const d=el('div','item');d.append(el('b','','配方 '+(n+1)),el('div','text',p.text));if(p.photo)d.append(pic(p.photo));return d}):[el('p','','（未填写）')]));
+  $('dSteps').replaceChildren(...(ss.length?ss.map((t,n)=>{const d=el('div','item');d.append(el('b','','步骤 '+(n+1)),el('div','text',t));return d}):[el('p','','（未填写）')]));
+  $('del').textContent='删除这条记录';show('detail')}
+function edit(item){
+  current=item;$('form').reset();say('');
+  $('fTitle').textContent=item?'编辑糕点':'记录新糕点';
+  $('name').value=item?.name||'';
+  parts=partsOf(item);steps=stepsOf(item);
+  if(!parts.length)parts=[{text:'',photo:''}];if(!steps.length)steps=[''];
+  drawParts();drawSteps();
+  show('form')}
+async function shrink(file){
+  const url=URL.createObjectURL(file),img=new Image();img.src=url;await img.decode();
+  const k=Math.min(1,1200/Math.max(img.width,img.height)),c=document.createElement('canvas');
+  c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  URL.revokeObjectURL(url);
+  return c.toDataURL('image/jpeg',.82)}
+function tx(mode,fn){return new Promise((ok,no)=>{const t=idb.transaction('cakes',mode),r=fn(t.objectStore('cakes'));
+  t.oncomplete=()=>ok(r&&r.result);t.onerror=t.onabort=()=>no(t.error)})}
+async function load(){items=(await tx('readonly',s=>s.getAll())).sort((a,b)=>b.at-a.at);drawList()}
+$('exp').onclick=()=>{const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(items)],{type:'application/json'}));
+  a.download='糕点本备份.json';a.click()};
+$('imp').onclick=()=>$('impFile').click();
+$('impFile').onchange=async e=>{
+  try{const list=JSON.parse(await e.target.files[0].text()).filter(i=>i.id&&typeof i.name==='string'&&(!i.photo||i.photo.startsWith('data:image/'))&&(i.ingPhotos||[]).every(p=>p.startsWith('data:image/'))&&(i.parts||[]).every(p=>!p.photo||p.photo.startsWith('data:image/')));
+    await tx('readwrite',s=>list.forEach(i=>s.put(i)));await load();say('已恢复 '+list.length+' 条记录')}
+  catch(err){say('这个文件无法恢复')}
+  e.target.value=''};
+$('q').oninput=drawList;
+$('addIng').onclick=()=>{parts.push({text:'',photo:''});drawParts()};
+$('addStep').onclick=()=>{steps.push('');drawSteps()};
+$('add').onclick=()=>edit(null);
+$('edit').onclick=()=>edit(current);
+$('cancel').onclick=()=>{say('');current?open(current.id):show('list')};
+document.querySelector('[data-back]').onclick=()=>{say('');show('list')};
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  const name=$('name').value.trim();if(!name)return say('请填写名称');
+  $('save').disabled=true;say('正在保存…');
+  try{
+    const data={name,steps:steps.map(t=>t.trim()).filter(Boolean),photo:current?.photo||'',at:current?.at||Date.now()};
+    const file=$('photo').files[0];
+    if(file)data.photo=await shrink(file);
+    data.parts=[];
+    for(const p of parts){
+      if(p.file){p.photo=await shrink(p.file);delete p.file}
+      if(p.text.trim()||p.photo)data.parts.push({text:p.text.trim(),photo:p.photo||''})}
+    const id=current?.id||Date.now()+'-'+Math.random().toString(36).slice(2);
+    await tx('readwrite',s=>s.put({id,...data}));
+    await load();say('');open(id);
+  }catch(err){say('保存失败，内容还在，请重试。'+(err.message||''))}
+  $('save').disabled=false};
+$('del').onclick=async()=>{
+  if($('del').textContent!=='确认删除？再点一次')return $('del').textContent='确认删除？再点一次';
+  try{await tx('readwrite',s=>s.delete(current.id));current=null;await load();show('list')}
+  catch(err){say('删除失败，请重试。')}};
+const req=indexedDB.open('cakebook',1);
+req.onupgradeneeded=()=>req.result.createObjectStore('cakes',{keyPath:'id'});
+req.onsuccess=async()=>{idb=req.result;await load();say('');show('list');navigator.storage?.persist?.()};
+req.onerror=()=>say('无法打开存储。请不要使用无痕模式。');
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
